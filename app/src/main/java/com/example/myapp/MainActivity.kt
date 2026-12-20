@@ -26,6 +26,7 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
+import android.widget.ImageView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
@@ -173,6 +174,16 @@ class ServicioFlotante : Service() {
             setPadding(24, 24, 24, 24)
         }
 
+        val logo = ImageView(this).apply {
+            setImageResource(R.drawable.pool_logo)
+            contentDescription = "Logo de Menú Pool"
+            scaleType = ImageView.ScaleType.FIT_CENTER
+        }
+        val logoSize = (112 * resources.displayMetrics.density).toInt()
+        p.addView(logo, LinearLayout.LayoutParams(logoSize, logoSize).apply {
+            gravity = Gravity.CENTER
+        })
+
         val cabecera = TextView(this).apply {
             text = "MOVER DESDE AQUÍ"
             setTextColor(0xFF00E676.toInt())
@@ -200,7 +211,7 @@ class ServicioFlotante : Service() {
             })
         })
 
-        val bLineas = Button(this).apply { text = "MODO LÍNEAS" }
+        val bLineas = Button(this).apply { text = "ACTIVAR GUÍAS" }
         bLineas.setOnClickListener {
             capa.capturando = !capa.capturando
             cp.flags = if (capa.capturando)
@@ -209,28 +220,40 @@ class ServicioFlotante : Service() {
                 cp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
             wm.updateViewLayout(capa, cp)
             capa.reiniciar()
-            bLineas.text = if (capa.capturando) "CERRAR MODO" else "MODO LÍNEAS"
+            bLineas.text = if (capa.capturando) "OCULTAR GUÍAS" else "ACTIVAR GUÍAS"
             if (capa.capturando) {
                 Toast.makeText(
-                    this, "Tocá la blanca, la bola y la boca", Toast.LENGTH_LONG
+                    this, "Toca para colocar; arrastra cada punto para ajustar", Toast.LENGTH_LONG
                 ).show()
             }
         }
         p.addView(bLineas)
 
         p.addView(Button(this).apply {
+            text = "LIMPIAR GUÍAS"
+            setOnClickListener {
+                capa.reiniciar()
+                Toast.makeText(this@ServicioFlotante, "Guías borradas", Toast.LENGTH_SHORT).show()
+            }
+        })
+
+        p.addView(Button(this).apply {
             text = "IR AL JUEGO"
             setOnClickListener {
-                val pkg = getSharedPreferences("cfg", 0)
-                    .getString("paquete", "") ?: ""
-                val i = if (pkg.isEmpty()) null
-                        else packageManager.getLaunchIntentForPackage(pkg)
-                if (i == null) {
-                    Toast.makeText(this@ServicioFlotante,
-                        "Primero elegí el juego en la app",
-                        Toast.LENGTH_LONG).show()
-                } else {
-                    startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                val paquetePoolMax = "com.poolmax.game"
+                val intentPoolMax = packageManager.getLaunchIntentForPackage(paquetePoolMax)
+                    ?: Intent(Intent.ACTION_MAIN).apply {
+                        addCategory(Intent.CATEGORY_LAUNCHER)
+                        setClassName(paquetePoolMax, "com.godot.game.GodotAppLauncher")
+                    }
+                try {
+                    startActivity(intentPoolMax.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                } catch (_: Exception) {
+                    Toast.makeText(
+                        this@ServicioFlotante,
+                        "No se pudo abrir Pool Max. Comprueba que esté instalado.",
+                        Toast.LENGTH_LONG
+                    ).show()
                 }
             }
         })
@@ -311,6 +334,7 @@ class CapaLineas(ctx: Context) : View(ctx) {
     private var blanca: PointF? = null
     private var objetivo: PointF? = null
     private var boca: PointF? = null
+    private var puntoActivo: PointF? = null
 
     var radio = 18f
     var capturando = false
@@ -348,15 +372,48 @@ class CapaLineas(ctx: Context) : View(ctx) {
     }
 
     override fun onTouchEvent(e: MotionEvent): Boolean {
-        if (!capturando || e.actionMasked != MotionEvent.ACTION_DOWN) return false
-        val pt = PointF(e.x, e.y)
-        when {
-            blanca == null -> blanca = pt
-            objetivo == null -> objetivo = pt
-            boca == null -> boca = pt
-            else -> { blanca = pt; objetivo = null; boca = null }
+        if (!capturando) return false
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                val puntos = listOfNotNull(blanca, objetivo, boca)
+                val cercano = puntos.minByOrNull { hypot(it.x - e.x, it.y - e.y) }
+                val radioToque = maxOf(48f, radio * 3.5f)
+                if (cercano != null && hypot(cercano.x - e.x, cercano.y - e.y) <= radioToque) {
+                    puntoActivo = cercano
+                    cercano.set(e.x, e.y)
+                } else {
+                    val nuevo = PointF(e.x, e.y)
+                    when {
+                        blanca == null -> blanca = nuevo
+                        objetivo == null -> objetivo = nuevo
+                        boca == null -> boca = nuevo
+                        else -> {
+                            blanca = nuevo
+                            objetivo = null
+                            boca = null
+                        }
+                    }
+                    puntoActivo = nuevo
+                }
+                invalidate()
+                return true
+            }
+            MotionEvent.ACTION_MOVE -> {
+                puntoActivo?.set(e.x, e.y)
+                invalidate()
+                return true
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                puntoActivo = null
+                performClick()
+                return true
+            }
         }
-        invalidate()
+        return true
+    }
+
+    override fun performClick(): Boolean {
+        super.performClick()
         return true
     }
 
@@ -364,6 +421,7 @@ class CapaLineas(ctx: Context) : View(ctx) {
         blanca = null
         objetivo = null
         boca = null
+        puntoActivo = null
         invalidate()
     }
 }
